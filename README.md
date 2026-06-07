@@ -1,36 +1,110 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Dance Learning Player (LearnDance)
 
-## Getting Started
+为舞者设计的网页版练舞工具，帮助 **听障舞者 / K-Pop Cover 舞者 / 编舞学习者 / 初学者** 更高效地扒舞、学舞、练舞。
 
-First, run the development server:
+与普通播放器不同，它围绕舞蹈学习场景设计：**八拍分段 · 单段循环 · 节拍可视化 · 镜像跟练 · 动作标记**。
+
+> 全程在浏览器本地运行 —— 无需登录、无后端、无云存储，视频与音频都不离开你的设备。
+
+---
+
+## 功能一览
+
+- **上传**：点击或拖拽本地视频，自动探测编码兼容性。
+- **AI 节拍检测**：在浏览器本地分析音频，自动把整首歌切成八拍段（无需联网、音频不外传）。
+- **节拍校准**：AI 不准时可手动修正 —— `Tap 测速` / `设为当前画面为第1拍` / `±1拍` / `±50ms` 微调。
+- **播放控制**：播放/暂停、快退/快进 5 秒、进度拖拽、**倍速**（0.25×–2×，慢放扒舞）、音量/静音、**镜像跟练**。
+- **八拍侧栏**：当前段高亮 + 自动定位 + 点击跳转 + **单段循环**（精确回跳）+ 缩略图懒加载。
+- **节拍可视化**：8 个拍点跟随当前拍点亮，听障用户无需声音即可读节拍。
+- **动作标记**：在任意时间点添加标记，画面上方居中淡入淡出显示，hover 可删除。
+- **本地舞蹈库**：上传的视频、校准后的节奏、动作标记自动保存（IndexedDB），关浏览器再开仍在。
+- **键盘快捷键**：`Space` 播放/暂停 · `←` 快退 5 秒 · `→` 快进 5 秒。
+
+---
+
+## 开发模式
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install      # 首次安装依赖
+npm run dev      # 启动开发服务器： http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+---
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 本地使用（服务器关掉也能用 / 安装为桌面应用）
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+本应用是纯前端，可导出为静态站点并作为 **离线 PWA** 运行。
 
-## Learn More
+### 1. 构建静态站点
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm run build    # 产物输出到 out/
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### 2. 本地启动
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+npm run serve    # 静态服务器： http://localhost:5050
+```
 
-## Deploy on Vercel
+> `npm run serve` 使用 `npx serve`，**首次运行需联网**下载这个小工具，之后即可离线。
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### 3. 缓存离线 + 安装为桌面应用
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+第一次用浏览器打开 `http://localhost:5050` 后，Service Worker 会把整个应用缓存下来：
+
+- **关掉服务器、断网，刷新依然可用。**
+- 浏览器地址栏会出现 **「安装」** 图标，点击即可把它装成 **桌面应用**（独立窗口、双击启动、完全离线）。
+- 你的视频、校准、标记都存在浏览器本地，照常保留。
+
+> 提示：不建议直接双击 `out/index.html`（`file://`）打开 —— 静态资源使用根路径引用，`file://` 下会加载失败。请用上面的本地服务器 + PWA 安装方式。
+
+---
+
+## 技术栈
+
+- **Next.js 16**（静态导出 `output: "export"`）· **React 19** · **TypeScript**
+- **Tailwind CSS v4** · **Framer Motion**（动画）· **lucide-react**（图标）
+- **web-audio-beat-detector**（本地节拍检测，基于 Web Audio API）
+- **IndexedDB**（舞蹈库持久化）· **Service Worker**（离线 PWA）
+
+无后端、无数据库，所有功能运行于浏览器本地。
+
+---
+
+## 数据与隐私
+
+- 视频、音频、校准参数、动作标记 **全部存于本机浏览器**（IndexedDB / 内存），不上传任何服务器。
+- AI 节拍检测在本地完成，音频不外传。
+- 清除浏览器站点数据会一并清除舞蹈库。
+
+---
+
+## 项目结构
+
+```
+src/
+  app/                 状态机入口（首页 → 分析中 → 播放器）、布局、全局样式
+  components/          UI 组件（上传、舞蹈库、播放器、控制条、侧栏、弹幕、校准面板…）
+  hooks/usePlayer.ts   播放器内核（rAF 循环 + 单段精确回跳）
+  lib/
+    beatDetection.ts   本地音频节拍检测
+    segments.ts        参数驱动的八拍分段推导（bpm + offset + duration）
+    danceStore.ts      IndexedDB 舞蹈库
+    thumbnailGenerator.ts  串行缩略图生成（懒加载）
+public/
+  sw.js                离线 Service Worker
+  manifest.webmanifest PWA 清单
+docs/                  产品功能说明文档
+```
+
+### 数据模型说明（参数驱动）
+
+八拍分段、节拍点、循环区间 **不写死**，全部由 `bpm`、`offset` 两个参数 + 视频时长实时推导。
+这使得「节拍校准」只需修改这两个参数，界面即自动重算 —— 也为未来扩展（如整段相位平移）预留了无痛接口。
+
+---
+
+## 版本
+
+当前版本：**LearnDance 1.0**（git tag `LearnDance1.0`）。
