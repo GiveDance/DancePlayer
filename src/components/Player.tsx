@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Download } from "lucide-react";
 import { VideoStage } from "./VideoStage";
 import { Controls } from "./Controls";
 import { SegmentSidebar } from "./SegmentSidebar";
 import { MarkerDialog } from "./MarkerDialog";
 import { CalibrationPanel } from "./CalibrationPanel";
+import { ExportDialog } from "./ExportDialog";
 import { usePlayer } from "@/hooks/usePlayer";
 import { ThumbnailGenerator } from "@/lib/thumbnailGenerator";
 import {
@@ -42,6 +43,7 @@ export function Player({
   const [danmakuOn, setDanmakuOn] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [calibOpen, setCalibOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [generator, setGenerator] = useState<ThumbnailGenerator | null>(null);
 
   // 可校准的节拍参数：初始为 AI 检测值，校准面板可手动修正。
@@ -171,15 +173,29 @@ export function Player({
     <div className="flex h-full w-full bg-black">
       {/* 左：视频 + 控制条 */}
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <button
-          type="button"
-          onClick={onReset}
-          title="重新上传"
-          className="absolute left-4 top-4 z-10 flex items-center gap-1.5 rounded-lg bg-black/50 px-3 py-1.5 text-xs text-neutral-300 backdrop-blur-sm transition-colors hover:bg-black/70 hover:text-white"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          重新上传
-        </button>
+        <div className="absolute left-4 top-4 z-10 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onReset}
+            title="返回首页"
+            className="flex items-center gap-1.5 rounded-lg bg-black/50 px-3 py-1.5 text-xs text-neutral-300 backdrop-blur-sm transition-colors hover:bg-black/70 hover:text-white"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            返回
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              actions.pause();
+              setExportOpen(true);
+            }}
+            title="导出视频"
+            className="flex items-center gap-1.5 rounded-lg bg-black/50 px-3 py-1.5 text-xs text-neutral-300 backdrop-blur-sm transition-colors hover:bg-black/70 hover:text-white"
+          >
+            <Download className="h-3.5 w-3.5" />
+            导出
+          </button>
+        </div>
 
         <VideoStage
           src={src}
@@ -248,6 +264,17 @@ export function Player({
             />
           )}
         </AnimatePresence>
+
+        {exportOpen && (
+          <ExportDialog
+            src={src}
+            name={fileName}
+            bpm={bpm}
+            offset={offset}
+            markers={markers}
+            onClose={() => setExportOpen(false)}
+          />
+        )}
       </div>
 
       {/* 右：八拍侧栏 */}

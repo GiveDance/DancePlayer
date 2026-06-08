@@ -10,9 +10,10 @@ interface HomeProps {
   onFile: (file: File) => void;
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
+  onExport: (id: string) => void;
 }
 
-export function Home({ dances, loading, onFile, onOpen, onDelete }: HomeProps) {
+export function Home({ dances, loading, onFile, onOpen, onDelete, onExport }: HomeProps) {
   return (
     <div className="h-full overflow-y-auto bg-black">
       <div className="mx-auto max-w-5xl px-6 py-12">
@@ -32,6 +33,7 @@ export function Home({ dances, loading, onFile, onOpen, onDelete }: HomeProps) {
           loading={loading}
           onOpen={onOpen}
           onDelete={onDelete}
+          onExport={onExport}
           className="mt-12"
         />
       </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Play, Trash2, Music, Clock } from "lucide-react";
+import { Play, Trash2, Music, Clock, Download } from "lucide-react";
 import type { SavedDanceMeta } from "@/lib/types";
 import { formatTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -10,6 +10,7 @@ interface DanceLibraryProps {
   loading: boolean;
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
+  onExport: (id: string) => void;
   className?: string;
 }
 
@@ -18,7 +19,14 @@ function relativeDate(ts: number): string {
   return d.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
 }
 
-export function DanceLibrary({ dances, loading, onOpen, onDelete, className }: DanceLibraryProps) {
+export function DanceLibrary({
+  dances,
+  loading,
+  onOpen,
+  onDelete,
+  onExport,
+  className,
+}: DanceLibraryProps) {
   return (
     <section className={cn("", className)}>
       <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold text-neutral-300">
@@ -85,15 +93,24 @@ export function DanceLibrary({ dances, loading, onOpen, onDelete, className }: D
                 </div>
               </button>
 
-              <button
-                onClick={() => {
-                  if (confirm(`删除「${d.name}」？此操作不可恢复。`)) onDelete(d.id);
-                }}
-                title="删除"
-                className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-lg bg-black/60 text-neutral-300 opacity-0 transition-opacity hover:bg-red-500/80 hover:text-white group-hover:opacity-100"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              <div className="absolute right-2 top-2 flex gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
+                <button
+                  onClick={() => onExport(d.id)}
+                  title="导出视频"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-black/60 text-neutral-300 hover:bg-blue-500/80 hover:text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={() => {
+                    if (confirm(`删除「${d.name}」？此操作不可恢复。`)) onDelete(d.id);
+                  }}
+                  title="删除"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-black/60 text-neutral-300 hover:bg-red-500/80 hover:text-white"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           ))}
         </div>

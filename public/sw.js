@@ -1,6 +1,6 @@
 // LearnDance 离线 Service Worker：首次加载后缓存全部资源，
 // 之后即使关闭服务器 / 断网也能本地运行（可「安装」为桌面应用）。
-const CACHE = "learndance-1.0";
+const CACHE = "learndance-1.1";
 const CORE = ["./", "./index.html", "./favicon.ico", "./manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

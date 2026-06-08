@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Home } from "@/components/Home";
 import { AnalyzingScreen } from "@/components/AnalyzingScreen";
 import { Player } from "@/components/Player";
+import { ExportDialog } from "@/components/ExportDialog";
 import { analyzeAudio, type AnalyzeStage } from "@/lib/beatDetection";
 import { ThumbnailGenerator } from "@/lib/thumbnailGenerator";
 import {
@@ -30,6 +31,17 @@ export default function HomePage() {
   const [stage, setStage] = useState<AnalyzeStage>("decode");
   const [pendingName, setPendingName] = useState("");
   const [current, setCurrent] = useState<CurrentDance | null>(null);
+  const [exportTarget, setExportTarget] = useState<{ url: string; meta: SavedDanceMeta } | null>(null);
+
+  // 首页导出用的独立 objectURL（与播放器的 url 分开管理）
+  const exportUrlRef = useRef<string | null>(null);
+  const closeExport = useCallback(() => {
+    if (exportUrlRef.current) {
+      URL.revokeObjectURL(exportUrlRef.current);
+      exportUrlRef.current = null;
+    }
+    setExportTarget(null);
+  }, []);
 
   // objectURL 生命周期集中管理
   const urlRef = useRef<string | null>(null);
@@ -132,6 +144,21 @@ export default function HomePage() {
     setDances((prev) => prev.filter((d) => d.id !== id));
   }, []);
 
+  // 首页卡片导出：读取 Blob → 建临时 url → 打开导出弹窗
+  const handleExport = useCallback(
+    async (id: string) => {
+      const meta = dances.find((d) => d.id === id);
+      if (!meta) return;
+      const blob = await getDanceBlob(id).catch(() => null);
+      if (!blob) return;
+      if (exportUrlRef.current) URL.revokeObjectURL(exportUrlRef.current);
+      const url = URL.createObjectURL(blob);
+      exportUrlRef.current = url;
+      setExportTarget({ url, meta });
+    },
+    [dances],
+  );
+
   // 播放器内校准 / 标记 / 时长变化 → 自动持久化
   const handlePersist = useCallback(
     (data: { bpm: number; offset: number; markers: Marker[]; duration: number }) => {
@@ -174,12 +201,25 @@ export default function HomePage() {
     );
   }
   return (
-    <Home
-      dances={dances}
-      loading={libLoading}
-      onFile={handleFile}
-      onOpen={handleOpen}
-      onDelete={handleDelete}
-    />
+    <>
+      <Home
+        dances={dances}
+        loading={libLoading}
+        onFile={handleFile}
+        onOpen={handleOpen}
+        onDelete={handleDelete}
+        onExport={handleExport}
+      />
+      {exportTarget && (
+        <ExportDialog
+          src={exportTarget.url}
+          name={exportTarget.meta.name}
+          bpm={exportTarget.meta.bpm}
+          offset={exportTarget.meta.offset}
+          markers={exportTarget.meta.markers}
+          onClose={closeExport}
+        />
+      )}
+    </>
   );
 }
