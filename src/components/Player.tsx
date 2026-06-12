@@ -5,27 +5,41 @@ import { AnimatePresence } from "framer-motion";
 import { ArrowLeft, Download } from "lucide-react";
 import { VideoStage } from "./VideoStage";
 import { Controls } from "./Controls";
-import { SegmentSidebar } from "./SegmentSidebar";
+import { SegmentSidebar, type SidebarTab } from "./SegmentSidebar";
+import { SectionTimeline } from "./SectionTimeline";
 import { MarkerDialog } from "./MarkerDialog";
+import { SectionDialog } from "./SectionDialog";
 import { CalibrationPanel } from "./CalibrationPanel";
 import { ExportDialog } from "./ExportDialog";
 import { usePlayer } from "@/hooks/usePlayer";
 import { ThumbnailGenerator } from "@/lib/thumbnailGenerator";
+import { detectSectionsFromUrl } from "@/lib/sectionDetection";
 import {
   activeBeatInSegment,
   deriveSegments,
+  findSectionIndex,
   findSegmentIndex,
+  sectionTimeRange,
 } from "@/lib/segments";
-import type { BeatAnalysis, Marker, MarkerColor, Segment } from "@/lib/types";
+import type { BeatAnalysis, BeatVizMode, DanceSection, Marker, MarkerColor, Segment } from "@/lib/types";
+
+type LoopTarget = { kind: "beat" | "section"; key: number } | null;
 
 interface PlayerProps {
   src: string;
   fileName: string;
   analysis: BeatAnalysis;
   initialMarkers?: Marker[];
+  initialSections?: DanceSection[];
   onReset: () => void;
-  /** 校准 / 标记 / 时长变化时回调，用于自动保存到舞蹈库（防抖后触发）。 */
-  onPersist?: (data: { bpm: number; offset: number; markers: Marker[]; duration: number }) => void;
+  /** 校准 / 标记 / 段落 / 时长变化时回调，用于自动保存到舞蹈库（防抖后触发）。 */
+  onPersist?: (data: {
+    bpm: number;
+    offset: number;
+    markers: Marker[];
+    sections: DanceSection[];
+    duration: number;
+  }) => void;
 }
 
 export function Player({
@@ -33,6 +47,7 @@ export function Player({
   fileName,
   analysis,
   initialMarkers,
+  initialSections,
   onReset,
   onPersist,
 }: PlayerProps) {
@@ -40,14 +55,28 @@ export function Player({
   const { currentTime, duration } = state;
 
   const [markers, setMarkers] = useState<Marker[]>(initialMarkers ?? []);
+  const [sections, setSections] = useState<DanceSection[]>(initialSections ?? []);
+  const [tab, setTab] = useState<SidebarTab>("beat");
   const [danmakuOn, setDanmakuOn] = useState(true);
+  const [vizModes, setVizModes] = useState<Record<BeatVizMode, boolean>>({
+    dots: true,
+    pulse: false,
+    breath: false,
+  });
+  const toggleViz = useCallback((m: BeatVizMode) => {
+    setVizModes((v) => ({ ...v, [m]: !v[m] }));
+  }, []);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [calibOpen, setCalibOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [detecting, setDetecting] = useState(false);
+  const [sectionDialog, setSectionDialog] = useState<
+    { mode: "new" | "edit"; index: number; draft: DanceSection } | null
+  >(null);
+  const [loopTarget, setLoopTarget] = useState<LoopTarget>(null);
   const [generator, setGenerator] = useState<ThumbnailGenerator | null>(null);
 
   // 可校准的节拍参数：初始为 AI 检测值，校准面板可手动修正。
-  // 八拍分段由这两个参数推导，改一处全局自动重算。
   const [bpm, setBpm] = useState(analysis.bpm);
   const [offset, setOffset] = useState(analysis.offset);
 
@@ -68,22 +97,91 @@ export function Player({
     () => findSegmentIndex(segments, currentTime),
     [segments, currentTime],
   );
-
   const activeBeat = useMemo(() => {
     if (activeIndex < 0 || !segments[activeIndex]) return -1;
     return activeBeatInSegment(segments[activeIndex], currentTime);
   }, [segments, activeIndex, currentTime]);
+  const activeSectionIndex = useMemo(
+    () => findSectionIndex(sections, segments, currentTime),
+    [sections, segments, currentTime],
+  );
 
-  const segmentMarks = useMemo(() => segments.map((s) => s.start), [segments]);
+  // 边缘节拍可视化所需：当前拍内进度 + 是否第1拍
+  const beatViz = useMemo(() => {
+    const seg = activeIndex >= 0 ? segments[activeIndex] : null;
+    if (!seg) return { active: false, phase: 1, isDownbeat: false };
+    const rel = (currentTime - seg.origin) / seg.spb;
+    const idx = Math.floor(rel);
+    if (idx < 0 || idx >= 8) return { active: false, phase: 1, isDownbeat: false };
+    return { active: true, phase: rel - idx, isDownbeat: idx === 0 };
+  }, [activeIndex, segments, currentTime]);
+
+  // 首次切到「段落」tab 且无段落时，本地自动识别一次
+  const autoDetectTried = useRef((initialSections?.length ?? 0) > 0);
+  useEffect(() => {
+    if (tab !== "section" || autoDetectTried.current || duration <= 0) return;
+    autoDetectTried.current = true;
+    setDetecting(true);
+    detectSectionsFromUrl(src, bpm, offset, duration)
+      .then((secs) => setSections(secs))
+      .catch(() => {})
+      .finally(() => setDetecting(false));
+  }, [tab, duration, src, bpm, offset]);
+
+  // —— 循环（八拍 / 段落 互斥，开始时 321 倒计时）——
+  const beatLoopKey = loopTarget?.kind === "beat" ? loopTarget.key : null;
+  const sectionLoopKey = loopTarget?.kind === "section" ? loopTarget.key : null;
+
+  const toggleBeatLoop = useCallback(
+    (i: number, seg: Segment) => {
+      if (loopTarget?.kind === "beat" && loopTarget.key === i) {
+        actions.stopLoop();
+        setLoopTarget(null);
+      } else {
+        actions.startLoop({ start: seg.start, end: seg.end });
+        setLoopTarget({ kind: "beat", key: i });
+      }
+    },
+    [loopTarget, actions],
+  );
+
+  const toggleSectionLoop = useCallback(
+    (i: number) => {
+      const r = sectionTimeRange(sections[i], segments);
+      if (!r) return;
+      if (loopTarget?.kind === "section" && loopTarget.key === i) {
+        actions.stopLoop();
+        setLoopTarget(null);
+      } else {
+        actions.startLoop(r);
+        setLoopTarget({ kind: "section", key: i });
+      }
+    },
+    [loopTarget, actions, sections, segments],
+  );
 
   const jumpToSegment = useCallback(
     (seg: Segment) => {
-      if (state.loopSegment !== null && segments[state.loopSegment] !== seg) {
-        actions.clearLoop();
+      if (loopTarget) {
+        actions.stopLoop();
+        setLoopTarget(null);
       }
       actions.seek(seg.start);
     },
-    [state.loopSegment, segments, actions],
+    [loopTarget, actions],
+  );
+
+  const jumpSection = useCallback(
+    (i: number) => {
+      const r = sectionTimeRange(sections[i], segments);
+      if (!r) return;
+      if (loopTarget) {
+        actions.stopLoop();
+        setLoopTarget(null);
+      }
+      actions.seek(r.start);
+    },
+    [sections, segments, loopTarget, actions],
   );
 
   const prevSegment = () => {
@@ -95,26 +193,105 @@ export function Player({
     if (target) jumpToSegment(target);
   };
 
+  // —— 段落增删改 ——
+  const openAddSection = useCallback(() => {
+    actions.pause();
+    const last = Math.max(0, segments.length - 1);
+    const start = activeIndex >= 0 ? activeIndex : 0;
+    const end = Math.min(start + 3, last);
+    setSectionDialog({
+      mode: "new",
+      index: -1,
+      draft: { id: crypto.randomUUID(), name: `第${sections.length + 1}段`, startSeg: start, endSeg: end },
+    });
+  }, [actions, segments.length, activeIndex, sections.length]);
+
+  const openEditSection = useCallback(
+    (i: number) => {
+      actions.pause();
+      setSectionDialog({ mode: "edit", index: i, draft: sections[i] });
+    },
+    [actions, sections],
+  );
+
+  const saveSection = (data: { name: string; startSeg: number; endSeg: number }) => {
+    if (!sectionDialog) return;
+    // 编辑/删除可能改变区间或索引，先停掉正在进行的段落循环
+    if (loopTarget?.kind === "section") {
+      actions.stopLoop();
+      setLoopTarget(null);
+    }
+    setSections((prev) => {
+      const next =
+        sectionDialog.mode === "new"
+          ? [...prev, { ...sectionDialog.draft, ...data }]
+          : prev.map((s, i) => (i === sectionDialog.index ? { ...s, ...data } : s));
+      return next.sort((a, b) => a.startSeg - b.startSeg);
+    });
+    setSectionDialog(null);
+  };
+
+  const deleteSection = () => {
+    if (!sectionDialog || sectionDialog.mode !== "edit") return;
+    if (loopTarget?.kind === "section") {
+      actions.stopLoop();
+      setLoopTarget(null);
+    }
+    setSections((prev) => prev.filter((_, i) => i !== sectionDialog.index));
+    setSectionDialog(null);
+  };
+
+  // 时间轴拖拽改段落区间（不排序，避免拖动中下标跳动）
+  const resizeSection = useCallback((i: number, startSeg: number, endSeg: number) => {
+    setSections((prev) => prev.map((s, idx) => (idx === i ? { ...s, startSeg, endSeg } : s)));
+  }, []);
+
+  // 时间轴框选新建段落
+  const createSection = useCallback((startSeg: number, endSeg: number) => {
+    setSections((prev) =>
+      [...prev, { id: crypto.randomUUID(), name: "自定义段落", startSeg, endSeg }].sort(
+        (a, b) => a.startSeg - b.startSeg,
+      ),
+    );
+  }, []);
+
+  const cancelLoop = useCallback(() => {
+    actions.stopLoop();
+    setLoopTarget(null);
+  }, [actions]);
+
+  // —— 标记 ——
   const addMarker = (data: { label: string; text: string; color: MarkerColor }) => {
     setMarkers((prev) =>
-      [
-        ...prev,
-        { id: crypto.randomUUID(), time: currentTime, ...data },
-      ].sort((a, b) => a.time - b.time),
+      [...prev, { id: crypto.randomUUID(), time: currentTime, ...data }].sort((a, b) => a.time - b.time),
     );
     setDialogOpen(false);
   };
-
   const openMarkerDialog = useCallback(() => {
     actions.pause();
     setDialogOpen(true);
   }, [actions]);
-
   const removeMarker = useCallback((id: string) => {
     setMarkers((prev) => prev.filter((m) => m.id !== id));
   }, []);
 
-  // 校准：直接修正 bpm / offset 参数，segments 自动重算
+  const toggleDanmaku = useCallback(() => setDanmakuOn((v) => !v), []);
+
+  // 起播跟拍 count-in：由播放位置实时驱动（叠加在正常播放的视频上，不 seek、不丢前奏）。
+  // 距离第 1 拍 3 拍以内时显示 3/2/1，来不及就自然是 2 或 1。
+  const firstBeatTime = segments.length ? segments[0].start : null;
+  const countIn = useMemo(() => {
+    if (firstBeatTime == null || firstBeatTime <= 0.05) return null;
+    const spb = 60 / bpm;
+    const remaining = firstBeatTime - currentTime;
+    if (remaining <= 0.02 || remaining > spb * 3 + 0.02) return null;
+    return Math.max(1, Math.min(3, Math.ceil(remaining / spb)));
+  }, [firstBeatTime, currentTime, bpm]);
+
+  // 循环倒计时（暂停态）优先；否则显示起播 count-in
+  const displayCountdown = state.countdown ?? countIn;
+
+  // —— 校准 ——
   const setBpmClamped = useCallback((b: number) => {
     setBpm(Math.max(40, Math.min(240, b)));
   }, []);
@@ -129,8 +306,7 @@ export function Player({
     setOffset(analysis.offset);
   }, [analysis]);
 
-  // 自动保存：校准 / 标记 / 时长变化后防抖写入舞蹈库。
-  // 跳过首次（打开已存舞蹈时无需立刻回写），仅在真正改动后持久化。
+  // 自动保存：校准 / 标记 / 段落 / 时长变化后防抖写入舞蹈库（跳过首次）。
   const onPersistRef = useRef(onPersist);
   onPersistRef.current = onPersist;
   const firstPersist = useRef(true);
@@ -140,20 +316,18 @@ export function Player({
       return;
     }
     const t = setTimeout(() => {
-      onPersistRef.current?.({ bpm, offset, markers, duration });
+      onPersistRef.current?.({ bpm, offset, markers, sections, duration });
     }, 600);
     return () => clearTimeout(t);
-  }, [bpm, offset, markers, duration]);
+  }, [bpm, offset, markers, sections, duration]);
 
-  // 键盘快捷键：Space / ← / →，忽略输入框与弹窗
+  // 键盘快捷键：Space / ← / →，忽略输入框与任何弹窗
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (dialogOpen) return;
+      if (dialogOpen || sectionDialog || exportOpen) return;
       const t = e.target as HTMLElement;
       const tag = t.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable) {
-        return;
-      }
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable) return;
       if (e.code === "Space") {
         e.preventDefault();
         actions.togglePlay();
@@ -163,11 +337,14 @@ export function Player({
       } else if (e.code === "ArrowRight") {
         e.preventDefault();
         actions.skip(5);
+      } else if (e.code === "KeyD") {
+        e.preventDefault();
+        toggleDanmaku();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [actions, dialogOpen]);
+  }, [actions, dialogOpen, sectionDialog, exportOpen, toggleDanmaku]);
 
   return (
     <div className="flex h-full w-full bg-black">
@@ -206,9 +383,32 @@ export function Player({
           markers={markers}
           currentTime={currentTime}
           danmakuOn={danmakuOn}
+          countdown={displayCountdown}
+          vizModes={vizModes}
+          beatPhase={beatViz.phase}
+          isDownbeat={beatViz.isDownbeat}
+          beatActive={beatViz.active}
           onTogglePlay={actions.togglePlay}
           onRemoveMarker={removeMarker}
         />
+
+        {/* 段落 tab：底部出现可拖拽段落时间轴（替代普通进度条） */}
+        {tab === "section" && (
+          <SectionTimeline
+            segments={segments}
+            sections={sections}
+            duration={duration}
+            currentTime={currentTime}
+            activeSectionIndex={activeSectionIndex}
+            sectionLoopKey={sectionLoopKey}
+            onSeek={actions.seek}
+            onToggleSectionLoop={toggleSectionLoop}
+            onResizeSection={resizeSection}
+            onCreateSection={createSection}
+            onAddSection={openAddSection}
+            onStopLoop={cancelLoop}
+          />
+        )}
 
         <Controls
           isPlaying={state.isPlaying}
@@ -219,7 +419,9 @@ export function Player({
           playbackRate={state.playbackRate}
           mirrored={state.mirrored}
           danmakuOn={danmakuOn}
-          segmentMarks={segmentMarks}
+          showProgress={tab === "beat"}
+          vizModes={vizModes}
+          onToggleViz={toggleViz}
           onTogglePlay={actions.togglePlay}
           onSeek={actions.seek}
           onSkip={actions.skip}
@@ -229,7 +431,7 @@ export function Player({
           onToggleMute={actions.toggleMute}
           onSetRate={actions.setPlaybackRate}
           onToggleMirror={actions.toggleMirror}
-          onToggleDanmaku={() => setDanmakuOn((v) => !v)}
+          onToggleDanmaku={toggleDanmaku}
           onAddMarker={openMarkerDialog}
           calibrating={calibOpen}
           onToggleCalibration={() => setCalibOpen((v) => !v)}
@@ -257,10 +459,20 @@ export function Player({
 
         <AnimatePresence>
           {dialogOpen && (
-            <MarkerDialog
-              time={currentTime}
-              onClose={() => setDialogOpen(false)}
-              onAdd={addMarker}
+            <MarkerDialog time={currentTime} onClose={() => setDialogOpen(false)} onAdd={addMarker} />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {sectionDialog && (
+            <SectionDialog
+              section={sectionDialog.draft}
+              isNew={sectionDialog.mode === "new"}
+              segCount={segments.length}
+              currentBeatIndex={activeIndex >= 0 ? activeIndex : 0}
+              onSave={saveSection}
+              onDelete={deleteSection}
+              onClose={() => setSectionDialog(null)}
             />
           )}
         </AnimatePresence>
@@ -272,21 +484,31 @@ export function Player({
             bpm={bpm}
             offset={offset}
             markers={markers}
+            vizModes={vizModes}
             onClose={() => setExportOpen(false)}
           />
         )}
       </div>
 
-      {/* 右：八拍侧栏 */}
+      {/* 右：分段侧栏（八拍 / 段落） */}
       <SegmentSidebar
+        tab={tab}
+        onTabChange={setTab}
         segments={segments}
         markers={markers}
-        activeIndex={activeIndex}
-        loopSegment={state.loopSegment}
         generator={generator}
+        activeIndex={activeIndex}
+        beatLoopKey={beatLoopKey}
         onJump={jumpToSegment}
-        onToggleLoop={actions.toggleLoop}
-        onAddMarker={openMarkerDialog}
+        onToggleBeatLoop={toggleBeatLoop}
+        sections={sections}
+        activeSectionIndex={activeSectionIndex}
+        sectionLoopKey={sectionLoopKey}
+        detectingSections={detecting}
+        onJumpSection={jumpSection}
+        onToggleSectionLoop={toggleSectionLoop}
+        onEditSection={openEditSection}
+        onAddSection={openAddSection}
       />
     </div>
   );

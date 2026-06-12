@@ -2,14 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { X, Download, FlipHorizontal2, CircleDot, MessageSquareText, Loader2, Check } from "lucide-react";
+import { X, Download, FlipHorizontal2, CircleDot, MessageSquareText, Timer, Loader2, Check } from "lucide-react";
 import {
   canExport,
   exportVideoWithOverlays,
   ExportAbortedError,
   type ExportOverlayOptions,
 } from "@/lib/videoExport";
-import type { Marker } from "@/lib/types";
+import type { BeatVizMode, Marker } from "@/lib/types";
 import { cn } from "@/lib/cn";
 
 interface ExportDialogProps {
@@ -18,6 +18,7 @@ interface ExportDialogProps {
   bpm: number;
   offset: number;
   markers: Marker[];
+  vizModes: Record<BeatVizMode, boolean>;
   onClose: () => void;
 }
 
@@ -27,11 +28,12 @@ function baseName(name: string) {
   return name.replace(/\.[^/.]+$/, "") || "dance";
 }
 
-export function ExportDialog({ src, name, bpm, offset, markers, onClose }: ExportDialogProps) {
+export function ExportDialog({ src, name, bpm, offset, markers, vizModes, onClose }: ExportDialogProps) {
   const [options, setOptions] = useState<ExportOverlayOptions>({
     mirror: false,
-    beatDots: true,
+    beatViz: true,
     markers: true,
+    countIn: true,
   });
   const [status, setStatus] = useState<Status>("idle");
   const [progress, setProgress] = useState(0);
@@ -74,6 +76,7 @@ export function ExportDialog({ src, name, bpm, offset, markers, onClose }: Expor
         offset,
         markers,
         options,
+        vizModes,
         onProgress: setProgress,
         signal: ac.signal,
       });
@@ -94,8 +97,9 @@ export function ExportDialog({ src, name, bpm, offset, markers, onClose }: Expor
 
   const OPTION_ROWS: { key: keyof ExportOverlayOptions; label: string; desc: string; icon: React.ReactNode }[] = [
     { key: "mirror", label: "镜像", desc: "左右翻转画面", icon: <FlipHorizontal2 className="h-4 w-4" /> },
-    { key: "beatDots", label: "顶部节拍拍点", desc: "1–8 节奏可视化", icon: <CircleDot className="h-4 w-4" /> },
+    { key: "beatViz", label: "节拍视觉", desc: "顶部拍点 / 边缘脉冲 / 呼吸灯（按当前选择）", icon: <CircleDot className="h-4 w-4" /> },
     { key: "markers", label: "动作标记", desc: "你添加的标记弹幕", icon: <MessageSquareText className="h-4 w-4" /> },
+    { key: "countIn", label: "起播倒计时", desc: "第1拍前的 3-2-1 准备", icon: <Timer className="h-4 w-4" /> },
   ];
 
   return (

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import {
   Play,
   Pause,
@@ -11,14 +12,98 @@ import {
   Volume2,
   VolumeX,
   Plus,
-  MessageSquareText,
   Crosshair,
+  Sparkles,
+  CircleDot,
+  Radio,
+  Waves,
+  Check,
 } from "lucide-react";
 import { ProgressBar } from "./ProgressBar";
 import { formatTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import type { BeatVizMode } from "@/lib/types";
 
-const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
+const RATES = [0.5, 0.75, 0.8, 1, 1.25, 1.5, 2];
+
+const VIZ_MODES: { key: BeatVizMode; label: string; desc: string; icon: React.ReactNode }[] = [
+  { key: "dots", label: "顶部拍点", desc: "顶部 1–8 圆点", icon: <CircleDot className="h-4 w-4" /> },
+  { key: "pulse", label: "边缘脉冲", desc: "四边闪光，第1拍紫色更强", icon: <Radio className="h-4 w-4" /> },
+  { key: "breath", label: "呼吸灯", desc: "边缘呼吸扩散，第1拍更重", icon: <Waves className="h-4 w-4" /> },
+];
+
+function VizModeButton({
+  modes,
+  onToggle,
+}: {
+  modes: Record<BeatVizMode, boolean>;
+  onToggle: (m: BeatVizMode) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  const anyOn = modes.dots || modes.pulse || modes.breath;
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        title="节拍视觉形式（可多选）"
+        onClick={() => setOpen((o) => !o)}
+        className={cn(
+          "flex h-9 items-center justify-center rounded-lg px-2.5 text-neutral-300 transition-colors hover:bg-white/10 hover:text-white",
+          (open || anyOn) && "text-white",
+          open && "bg-white/10",
+        )}
+      >
+        <Sparkles className="h-5 w-5" />
+      </button>
+      {open && (
+        <div className="absolute bottom-full right-0 mb-2 w-56 rounded-xl border border-white/10 bg-neutral-900 p-1.5 shadow-2xl">
+          <div className="px-2 py-1 text-[11px] text-neutral-500">节拍视觉形式（可多选叠加）</div>
+          {VIZ_MODES.map((m) => {
+            const on = modes[m.key];
+            return (
+              <button
+                key={m.key}
+                onClick={() => onToggle(m.key)}
+                className={cn(
+                  "flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors",
+                  on ? "bg-blue-500/15 text-blue-300" : "text-neutral-300 hover:bg-white/10",
+                )}
+              >
+                <span className="flex h-7 w-7 items-center justify-center rounded-md bg-white/5">
+                  {m.icon}
+                </span>
+                <span className="flex-1">
+                  <span className="block text-sm font-medium">{m.label}</span>
+                  <span className="block text-[11px] text-neutral-500">{m.desc}</span>
+                </span>
+                <span
+                  className={cn(
+                    "flex h-5 w-5 items-center justify-center rounded-md border",
+                    on ? "border-blue-500 bg-blue-500 text-white" : "border-white/20",
+                  )}
+                >
+                  {on && <Check className="h-3.5 w-3.5" />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface ControlsProps {
   isPlaying: boolean;
@@ -29,7 +114,9 @@ interface ControlsProps {
   playbackRate: number;
   mirrored: boolean;
   danmakuOn: boolean;
-  segmentMarks: number[];
+  showProgress: boolean;
+  vizModes: Record<BeatVizMode, boolean>;
+  onToggleViz: (m: BeatVizMode) => void;
   onTogglePlay: () => void;
   onSeek: (t: number) => void;
   onSkip: (d: number) => void;
@@ -43,6 +130,37 @@ interface ControlsProps {
   onAddMarker: () => void;
   calibrating: boolean;
   onToggleCalibration: () => void;
+}
+
+/** B 站风格弹幕图标：电视形外框 +「弹」字，关闭时右下角带禁止圈。 */
+function DanmakuIcon({ off }: { off: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-5 w-5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {/* 天线 */}
+      <path d="M9.5 6 L7.5 3 M14.5 6 L16.5 3" />
+      {/* 屏幕 */}
+      <rect x="3.5" y="6" width="17" height="12" rx="3" />
+      {/* 弹 */}
+      <text x="12" y="13.7" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="currentColor" stroke="none">
+        弹
+      </text>
+      {off && (
+        <>
+          <circle cx="18.5" cy="17.5" r="4.2" fill="#0a0a0a" />
+          <circle cx="18.5" cy="17.5" r="3.1" />
+          <path d="M16.3 15.3 L20.7 19.7" />
+        </>
+      )}
+    </svg>
+  );
 }
 
 function IconBtn({
@@ -84,26 +202,19 @@ export function Controls(props: ControlsProps) {
     playbackRate,
     mirrored,
     danmakuOn,
-    segmentMarks,
   } = props;
 
   return (
-    <div className="border-t border-white/5 bg-black px-5 py-3">
-      {/* 进度条行 */}
-      <div className="mb-2 flex items-center gap-3">
-        <span className="w-[92px] shrink-0 text-xs tabular-nums text-neutral-400">
-          {formatTime(currentTime)} / {formatTime(duration)}
-        </span>
-        <ProgressBar
-          currentTime={currentTime}
-          duration={duration}
-          segmentMarks={segmentMarks}
-          onSeek={props.onSeek}
-        />
-      </div>
+    <div className="border-t border-white/5 bg-black">
+      {/* 全宽进度条（置顶；段落 tab 时由底部段落时间轴替代，这里隐藏） */}
+      {props.showProgress && (
+        <div className="px-4 pt-2.5">
+          <ProgressBar currentTime={currentTime} duration={duration} onSeek={props.onSeek} />
+        </div>
+      )}
 
       {/* 按钮行 */}
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 px-5 py-2.5">
         <IconBtn title="播放 / 暂停 (Space)" onClick={props.onTogglePlay}>
           {isPlaying ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5" />}
         </IconBtn>
@@ -127,7 +238,14 @@ export function Controls(props: ControlsProps) {
           </span>
         </IconBtn>
 
+        <span className="ml-2 text-xs tabular-nums text-neutral-400">
+          {formatTime(currentTime)} / {formatTime(duration)}
+        </span>
+
         <div className="flex-1" />
+
+        {/* 节拍视觉形式（可多选叠加） */}
+        <VizModeButton modes={props.vizModes} onToggle={props.onToggleViz} />
 
         {/* 节拍校准 */}
         <IconBtn title="节拍校准（八拍对不上时用）" onClick={props.onToggleCalibration} active={props.calibrating}>
@@ -139,9 +257,13 @@ export function Controls(props: ControlsProps) {
           <FlipHorizontal2 className="h-5 w-5" />
         </IconBtn>
 
-        {/* 弹幕开关 */}
-        <IconBtn title="动作标记弹幕" onClick={props.onToggleDanmaku} active={danmakuOn}>
-          <MessageSquareText className="h-5 w-5" />
+        {/* 弹幕开关（B 站风格单图标，点击开启 / 禁止） */}
+        <IconBtn
+          title={danmakuOn ? "关闭弹幕 (D)" : "开启弹幕 (D)"}
+          onClick={props.onToggleDanmaku}
+          active={danmakuOn}
+        >
+          <DanmakuIcon off={!danmakuOn} />
         </IconBtn>
 
         {/* 添加标记 */}

@@ -15,6 +15,9 @@ export interface Segment {
   beats: number[]; // 该段内 8 个节拍点时间
 }
 
+/** 节拍可视化形式：顶部拍点 / 边缘脉冲 / 呼吸灯。 */
+export type BeatVizMode = "dots" | "pulse" | "breath";
+
 export type MarkerColor = "yellow" | "white" | "pink" | "blue" | "green";
 
 export interface Marker {
@@ -23,6 +26,17 @@ export interface Marker {
   label: string; // 简短标签，如 "Turn"
   text: string; // 说明文字
   color: MarkerColor;
+}
+
+/**
+ * 舞蹈段落（前奏 / 第1段…）。以「八拍序号」存储而非时间，
+ * 保证重新校准 BPM 后段落仍严格对齐整数个八拍。
+ */
+export interface DanceSection {
+  id: string;
+  name: string;
+  startSeg: number; // 起始八拍序号（含）
+  endSeg: number; // 结束八拍序号（含）
 }
 
 /** 保存在 IndexedDB 中的一支舞蹈的元数据（视频 Blob 单独存储）。 */
@@ -38,6 +52,7 @@ export interface SavedDanceMeta {
   type: string;
   cover: string | null; // 封面缩略图 dataURL
   markers: Marker[];
+  sections?: DanceSection[]; // 段落（可选，旧数据可能没有）
 }
 
 export const MARKER_COLORS: Record<MarkerColor, { dot: string; text: string; pill: string }> = {

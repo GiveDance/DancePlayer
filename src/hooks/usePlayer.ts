@@ -18,24 +18,65 @@ export function usePlayer() {
   const [playbackRate, setPlaybackRateState] = useState(1);
   const [mirrored, setMirrored] = useState(false);
 
-  // 循环区间用 ref，保证 rAF 回调读到最新值；同时用 state 触发 UI。
+  // 循环区间用 ref，保证 rAF 回调读到最新值。
   const loopRef = useRef<LoopRange | null>(null);
-  const [loopSegment, setLoopSegment] = useState<number | null>(null);
+  // 321 倒计时（练舞准备时间）：每次循环重复前都会出现。
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const countingRef = useRef(false);
+  const cdTimers = useRef<number[]>([]);
+  const restartRef = useRef<() => void>(() => {});
 
   const rafRef = useRef<number | null>(null);
 
-  // rAF 循环：仅在播放时运行，负责平滑更新时间 + 精确单段回跳。
+  const clearCountdownTimers = useCallback(() => {
+    cdTimers.current.forEach((t) => clearTimeout(t));
+    cdTimers.current = [];
+  }, []);
+
+  // 暂停 → 3→2→1（间隔 intervalMs，静音）→ 回调播放。
+  // 循环用固定 1 秒；起播前的「跟拍 count-in」用一拍的时长。
+  const runCountdown = useCallback(
+    (onDone: () => void, intervalMs = 1000) => {
+      clearCountdownTimers();
+      countingRef.current = true;
+      videoRef.current?.pause();
+      setCountdown(3);
+      cdTimers.current.push(window.setTimeout(() => setCountdown(2), intervalMs));
+      cdTimers.current.push(window.setTimeout(() => setCountdown(1), intervalMs * 2));
+      cdTimers.current.push(
+        window.setTimeout(() => {
+          setCountdown(null);
+          countingRef.current = false;
+          onDone();
+        }, intervalMs * 3),
+      );
+    },
+    [clearCountdownTimers],
+  );
+
+  // 回到段首并倒计时后播放
+  const restartLoop = useCallback(() => {
+    const lp = loopRef.current;
+    const v = videoRef.current;
+    if (!lp || !v) return;
+    v.pause();
+    v.currentTime = lp.start;
+    setCurrentTime(lp.start);
+    runCountdown(() => {
+      v.play().catch(() => {});
+    });
+  }, [runCountdown]);
+  restartRef.current = restartLoop;
+
+  // rAF 循环：仅在播放时运行，平滑更新时间 + 到段尾触发「倒计时再循环」。
   useEffect(() => {
     if (!isPlaying) return;
     const tick = () => {
       const v = videoRef.current;
       if (v) {
         const lp = loopRef.current;
-        if (lp) {
-          // 接近段尾或越界则精确回跳到段首（不依赖 timeupdate，避免过冲）
-          if (v.currentTime >= lp.end - 0.03 || v.currentTime < lp.start - 0.25) {
-            v.currentTime = lp.start;
-          }
+        if (lp && !countingRef.current && v.currentTime >= lp.end - 0.03) {
+          restartRef.current();
         }
         setCurrentTime(v.currentTime);
       }
@@ -56,9 +97,17 @@ export function usePlayer() {
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
+    // 倒计时进行中再按一次 → 跳过倒数立即播放
+    if (countingRef.current) {
+      clearCountdownTimers();
+      countingRef.current = false;
+      setCountdown(null);
+      v.play().catch(() => {});
+      return;
+    }
     if (v.paused) v.play().catch(() => {});
     else v.pause();
-  }, []);
+  }, [clearCountdownTimers]);
 
   const seek = useCallback((t: number) => {
     const v = videoRef.current;
@@ -98,29 +147,22 @@ export function usePlayer() {
 
   const toggleMirror = useCallback(() => setMirrored((m) => !m), []);
 
-  /** 开启/关闭某段的单段循环。开启时若当前不在段内则跳到段首。 */
-  const toggleLoop = useCallback(
-    (index: number, range: LoopRange) => {
-      setLoopSegment((prev) => {
-        if (prev === index) {
-          loopRef.current = null;
-          return null;
-        }
-        loopRef.current = range;
-        const v = videoRef.current;
-        if (v && (v.currentTime < range.start || v.currentTime >= range.end)) {
-          v.currentTime = range.start;
-        }
-        return index;
-      });
+  /** 开启某段循环：设区间 → 回段首 → 321 倒计时 → 播放。 */
+  const startLoop = useCallback(
+    (range: LoopRange) => {
+      loopRef.current = range;
+      restartRef.current();
     },
     [],
   );
 
-  const clearLoop = useCallback(() => {
+  /** 关闭循环并清除倒计时。 */
+  const stopLoop = useCallback(() => {
     loopRef.current = null;
-    setLoopSegment(null);
-  }, []);
+    clearCountdownTimers();
+    countingRef.current = false;
+    setCountdown(null);
+  }, [clearCountdownTimers]);
 
   // 绑定到 <video> 的事件，保持 state 与原生状态同步。
   const videoProps = {
@@ -149,7 +191,7 @@ export function usePlayer() {
   return {
     videoRef,
     videoProps,
-    state: { isPlaying, currentTime, duration, volume, muted, playbackRate, mirrored, loopSegment },
+    state: { isPlaying, currentTime, duration, volume, muted, playbackRate, mirrored, countdown },
     actions: {
       play,
       pause,
@@ -160,8 +202,8 @@ export function usePlayer() {
       toggleMute,
       setPlaybackRate,
       toggleMirror,
-      toggleLoop,
-      clearLoop,
+      startLoop,
+      stopLoop,
     },
   };
 }

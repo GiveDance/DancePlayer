@@ -14,7 +14,7 @@ import {
   saveDance,
   updateDanceMeta,
 } from "@/lib/danceStore";
-import type { Marker, SavedDanceMeta } from "@/lib/types";
+import type { DanceSection, Marker, SavedDanceMeta } from "@/lib/types";
 
 type Phase = "home" | "analyzing" | "player";
 
@@ -159,9 +159,9 @@ export default function HomePage() {
     [dances],
   );
 
-  // 播放器内校准 / 标记 / 时长变化 → 自动持久化
+  // 播放器内校准 / 标记 / 段落 / 时长变化 → 自动持久化
   const handlePersist = useCallback(
-    (data: { bpm: number; offset: number; markers: Marker[]; duration: number }) => {
+    (data: { bpm: number; offset: number; markers: Marker[]; sections: DanceSection[]; duration: number }) => {
       setCurrent((cur) => {
         if (!cur) return cur;
         const patch = { ...data, updatedAt: Date.now() };
@@ -195,6 +195,7 @@ export default function HomePage() {
         fileName={current.meta.name}
         analysis={{ bpm: current.meta.bpm, offset: current.meta.offset }}
         initialMarkers={current.meta.markers}
+        initialSections={current.meta.sections}
         onReset={backToHome}
         onPersist={handlePersist}
       />
@@ -217,6 +218,7 @@ export default function HomePage() {
           bpm={exportTarget.meta.bpm}
           offset={exportTarget.meta.offset}
           markers={exportTarget.meta.markers}
+          vizModes={{ dots: true, pulse: false, breath: false }}
           onClose={closeExport}
         />
       )}

@@ -1,10 +1,11 @@
-import type { Marker, MarkerColor } from "./types";
+import type { BeatVizMode, Marker, MarkerColor } from "./types";
 import { formatTime } from "./format";
 
 export interface ExportOverlayOptions {
   mirror: boolean;
-  beatDots: boolean;
+  beatViz: boolean; // 节拍视觉（按 vizModes 决定具体形式）
   markers: boolean;
+  countIn: boolean;
 }
 
 export interface ExportParams {
@@ -13,6 +14,7 @@ export interface ExportParams {
   offset: number;
   markers: Marker[];
   options: ExportOverlayOptions;
+  vizModes: Record<BeatVizMode, boolean>; // 用户选中的节拍视觉组合
   onProgress?: (ratio: number) => void;
   signal?: AbortSignal;
 }
@@ -194,6 +196,136 @@ function drawMarkers(
   ctx.restore();
 }
 
+function beatInfo(t: number, bpm: number, offset: number) {
+  const firstBeat = Math.max(0, offset);
+  if (t < firstBeat) return null;
+  const spb = 60 / bpm;
+  const rel = (t - firstBeat) / spb;
+  const fl = Math.floor(rel);
+  const local = ((fl % 8) + 8) % 8;
+  return { phase: rel - fl, isDownbeat: local === 0 };
+}
+
+/** 边缘脉冲：四边发光，第 1 拍紫色更强，其余蓝色。 */
+function drawBeatPulse(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, bpm: number, offset: number) {
+  const b = beatInfo(t, bpm, offset);
+  if (!b) return;
+  const i = Math.max(0, 1 - b.phase);
+  const intensity = i * i;
+  const alpha = (b.isDownbeat ? 0.9 : 0.55) * intensity;
+  if (alpha <= 0.01) return;
+  const c = b.isDownbeat ? "168,85,247" : "59,130,246";
+  const th = (b.isDownbeat ? 0.18 : 0.12) * Math.min(w, h);
+  const mk = (x0: number, y0: number, x1: number, y1: number) => {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, `rgba(${c},${alpha})`);
+    g.addColorStop(1, `rgba(${c},0)`);
+    return g;
+  };
+  ctx.save();
+  ctx.fillStyle = mk(0, 0, 0, th);
+  ctx.fillRect(0, 0, w, th);
+  ctx.fillStyle = mk(0, h, 0, h - th);
+  ctx.fillRect(0, h - th, w, th);
+  ctx.fillStyle = mk(0, 0, th, 0);
+  ctx.fillRect(0, 0, th, h);
+  ctx.fillStyle = mk(w, 0, w - th, 0);
+  ctx.fillRect(w - th, 0, th, h);
+  ctx.restore();
+}
+
+/** 呼吸灯：顶部居中蓝色光球 + 四角星，第 1 拍扩散更大。 */
+function drawBeatBreath(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, bpm: number, offset: number) {
+  const b = beatInfo(t, bpm, offset);
+  if (!b) return;
+  const intensity = Math.max(0, 1 - b.phase);
+  const base = b.isDownbeat ? 0.72 : 0.46;
+  const amp = b.isDownbeat ? 1.05 : 0.3;
+  const scale = base + amp * intensity;
+  const opacity = (b.isDownbeat ? 0.5 : 0.4) + 0.5 * intensity;
+  const R0 = h * 0.15;
+  const R = R0 * scale;
+  const cx = w / 2;
+  const cy = h * 0.05 + R0;
+
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  const bloom = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+  bloom.addColorStop(0, "rgba(255,255,255,0.95)");
+  bloom.addColorStop(0.25, "rgba(186,230,253,0.8)");
+  bloom.addColorStop(0.55, "rgba(96,165,250,0.45)");
+  bloom.addColorStop(1, "rgba(59,130,246,0)");
+  ctx.fillStyle = bloom;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, Math.PI * 2);
+  ctx.fill();
+
+  const pts: [number, number][] = [
+    [0, -0.92], [0.06, -0.06], [0.92, 0], [0.06, 0.06],
+    [0, 0.92], [-0.06, 0.06], [-0.92, 0], [-0.06, -0.06],
+  ];
+  const star = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+  star.addColorStop(0, "rgba(255,255,255,1)");
+  star.addColorStop(0.45, "rgba(147,197,253,1)");
+  star.addColorStop(1, "rgba(59,130,246,0.15)");
+  ctx.fillStyle = star;
+  ctx.beginPath();
+  pts.forEach(([ox, oy], idx) => {
+    const x = cx + ox * R;
+    const y = cy + oy * R;
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 0.13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** 起播跟拍 count-in：第 1 拍前 3 拍内绘制 3/2/1 + 半透明蓝边脉冲。 */
+function drawCountIn(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  t: number,
+  bpm: number,
+  offset: number,
+) {
+  const firstBeat = Math.max(0, offset);
+  if (firstBeat <= 0.05) return;
+  const spb = 60 / bpm;
+  const remaining = firstBeat - t;
+  if (remaining <= 0.02 || remaining > spb * 3 + 0.02) return;
+  const n = Math.max(1, Math.min(3, Math.ceil(remaining / spb)));
+
+  ctx.save();
+  // 半透明蓝色边框，每拍脉冲（刚过拍点最亮）
+  const frac = (remaining / spb) % 1;
+  const pulse = 0.2 + 0.5 * frac;
+  ctx.lineWidth = Math.max(8, h * 0.025);
+  ctx.strokeStyle = `rgba(59,130,246,${pulse})`;
+  ctx.strokeRect(ctx.lineWidth / 2, ctx.lineWidth / 2, w - ctx.lineWidth, h - ctx.lineWidth);
+
+  // 数字 + 柔和暗晕（仅为可读性）
+  const fs = h * 0.28;
+  ctx.beginPath();
+  ctx.fillStyle = "rgba(0,0,0,0.32)";
+  ctx.arc(w / 2, h / 2, fs * 0.62, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = `700 ${fs}px sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.shadowColor = "rgba(0,0,0,0.7)";
+  ctx.shadowBlur = fs * 0.15;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(String(n), w / 2, h / 2);
+  ctx.restore();
+}
+
 /**
  * 在浏览器本地把叠加图层「烧录」进视频并导出。实时录制，耗时约等于视频时长。
  */
@@ -202,7 +334,7 @@ export async function exportVideoWithOverlays(params: ExportParams): Promise<Exp
   if (!picked || typeof HTMLCanvasElement.prototype.captureStream !== "function") {
     throw new ExportUnsupportedError();
   }
-  const { src, bpm, offset, markers, options, onProgress, signal } = params;
+  const { src, bpm, offset, markers, options, vizModes, onProgress, signal } = params;
 
   const video = document.createElement("video");
   video.src = src;
@@ -267,8 +399,13 @@ export async function exportVideoWithOverlays(params: ExportParams): Promise<Exp
     }
     ctx.drawImage(video, 0, 0, w, h);
     ctx.restore();
-    if (options.beatDots) drawBeatDots(ctx, w, h, t, bpm, offset);
+    if (options.beatViz) {
+      if (vizModes.pulse) drawBeatPulse(ctx, w, h, t, bpm, offset);
+      if (vizModes.breath) drawBeatBreath(ctx, w, h, t, bpm, offset);
+      if (vizModes.dots) drawBeatDots(ctx, w, h, t, bpm, offset);
+    }
     if (options.markers) drawMarkers(ctx, w, h, t, markers);
+    if (options.countIn) drawCountIn(ctx, w, h, t, bpm, offset);
     if (duration) onProgress?.(Math.min(1, t / duration));
     raf = requestAnimationFrame(draw);
   };

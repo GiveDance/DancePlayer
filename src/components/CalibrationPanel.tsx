@@ -34,6 +34,15 @@ export function CalibrationPanel({
   const [tapCount, setTapCount] = useState(0);
   const spb = 60 / bpm;
 
+  // BPM 可直接输入：聚焦时编辑文本，失焦/回车提交并钳制范围
+  const [editingBpm, setEditingBpm] = useState(false);
+  const [bpmText, setBpmText] = useState("");
+  const commitBpm = () => {
+    const v = parseFloat(bpmText);
+    if (!isNaN(v)) onSetBpm(clampBpm(Math.round(v * 10) / 10));
+    setEditingBpm(false);
+  };
+
   const tap = () => {
     const now = performance.now();
     const arr = taps.current;
@@ -104,9 +113,23 @@ export function CalibrationPanel({
         >
           <Minus className="h-4 w-4" />
         </button>
-        <span className="w-16 text-center text-base font-semibold tabular-nums text-white">
-          {bpm.toFixed(1)}
-        </span>
+        <input
+          type="number"
+          inputMode="decimal"
+          step={0.1}
+          value={editingBpm ? bpmText : bpm.toFixed(1)}
+          onFocus={() => {
+            setEditingBpm(true);
+            setBpmText(bpm.toFixed(1));
+          }}
+          onChange={(e) => setBpmText(e.target.value)}
+          onBlur={commitBpm}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+          title="点击可直接输入 BPM"
+          className="w-16 rounded-lg border border-white/10 bg-neutral-950 px-1 py-1 text-center text-base font-semibold tabular-nums text-white outline-none focus:ring-1 focus:ring-blue-500"
+        />
         <button
           onClick={() => onSetBpm(clampBpm(Math.round((bpm + 1) * 10) / 10))}
           className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-neutral-300 hover:bg-white/10"
