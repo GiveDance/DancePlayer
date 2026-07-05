@@ -81,7 +81,7 @@ export function VideoStage({
         />
       </div>
 
-      {/* 循环前 321 倒计时：画面变暗 + 大号数字 */}
+      {/* 循环前 5678 倒计时：画面变暗 + 大号数字 */}
       <AnimatePresence>
         {countdown != null && (
           <motion.div

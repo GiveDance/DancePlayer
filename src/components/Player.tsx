@@ -74,18 +74,14 @@ export function Player({
     { mode: "new" | "edit"; index: number; draft: DanceSection } | null
   >(null);
   const [loopTarget, setLoopTarget] = useState<LoopTarget>(null);
-  const [generator, setGenerator] = useState<ThumbnailGenerator | null>(null);
 
   // 可校准的节拍参数：初始为 AI 检测值，校准面板可手动修正。
   const [bpm, setBpm] = useState(analysis.bpm);
   const [offset, setOffset] = useState(analysis.offset);
 
-  // 缩略图生成器：随视频源创建，卸载时销毁
-  useEffect(() => {
-    const gen = new ThumbnailGenerator(src);
-    setGenerator(gen);
-    return () => gen.destroy();
-  }, [src]);
+  // 缩略图生成器：随视频源创建，卸载/切换时销毁
+  const generator = useMemo(() => new ThumbnailGenerator(src), [src]);
+  useEffect(() => () => generator.destroy(), [generator]);
 
   // 参数驱动：八拍分段由 bpm + offset + duration 推导
   const segments = useMemo<Segment[]>(
@@ -278,15 +274,22 @@ export function Player({
   const toggleDanmaku = useCallback(() => setDanmakuOn((v) => !v), []);
 
   // 起播跟拍 count-in：由播放位置实时驱动（叠加在正常播放的视频上，不 seek、不丢前奏）。
-  // 距离第 1 拍 3 拍以内时显示 3/2/1，来不及就自然是 2 或 1。
+  // 距离第 1 拍 4 拍以内时显示 5/6/7/8，来不及就自然从 6/7/8 起。
   const firstBeatTime = segments.length ? segments[0].start : null;
   const countIn = useMemo(() => {
     if (firstBeatTime == null || firstBeatTime <= 0.05) return null;
     const spb = 60 / bpm;
     const remaining = firstBeatTime - currentTime;
-    if (remaining <= 0.02 || remaining > spb * 3 + 0.02) return null;
-    return Math.max(1, Math.min(3, Math.ceil(remaining / spb)));
+    if (remaining <= 0.02 || remaining > spb * 4 + 0.02) return null;
+    const n = Math.max(1, Math.min(4, Math.ceil(remaining / spb)));
+    return 9 - n;
   }, [firstBeatTime, currentTime, bpm]);
+
+  // 循环 5678 倒计时的每拍间隔跟随歌曲 BPM 与当前倍速（慢放时口令也随之放慢，保持同步）。
+  useEffect(() => {
+    const spb = 60 / bpm;
+    actions.setCountInBeatMs((spb / state.playbackRate) * 1000);
+  }, [bpm, state.playbackRate, actions]);
 
   // 循环倒计时（暂停态）优先；否则显示起播 count-in
   const displayCountdown = state.countdown ?? countIn;
@@ -308,7 +311,9 @@ export function Player({
 
   // 自动保存：校准 / 标记 / 段落 / 时长变化后防抖写入舞蹈库（跳过首次）。
   const onPersistRef = useRef(onPersist);
-  onPersistRef.current = onPersist;
+  useEffect(() => {
+    onPersistRef.current = onPersist;
+  }, [onPersist]);
   const firstPersist = useRef(true);
   useEffect(() => {
     if (firstPersist.current) {

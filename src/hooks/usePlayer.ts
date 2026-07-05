@@ -20,11 +20,13 @@ export function usePlayer() {
 
   // 循环区间用 ref，保证 rAF 回调读到最新值。
   const loopRef = useRef<LoopRange | null>(null);
-  // 321 倒计时（练舞准备时间）：每次循环重复前都会出现。
+  // 5678 倒计时（练舞准备时间）：每次循环重复前都会出现。
   const [countdown, setCountdown] = useState<number | null>(null);
   const countingRef = useRef(false);
   const cdTimers = useRef<number[]>([]);
   const restartRef = useRef<() => void>(() => {});
+  // 循环 5678 每拍的真实时长（毫秒）：随歌曲 BPM 与当前倍速实时更新，默认 1 秒。
+  const beatMsRef = useRef(1000);
 
   const rafRef = useRef<number | null>(null);
 
@@ -33,22 +35,23 @@ export function usePlayer() {
     cdTimers.current = [];
   }, []);
 
-  // 暂停 → 3→2→1（间隔 intervalMs，静音）→ 回调播放。
+  // 暂停 → 5→6→7→8（间隔 intervalMs，静音）→ 回调播放。
   // 循环用固定 1 秒；起播前的「跟拍 count-in」用一拍的时长。
   const runCountdown = useCallback(
     (onDone: () => void, intervalMs = 1000) => {
       clearCountdownTimers();
       countingRef.current = true;
       videoRef.current?.pause();
-      setCountdown(3);
-      cdTimers.current.push(window.setTimeout(() => setCountdown(2), intervalMs));
-      cdTimers.current.push(window.setTimeout(() => setCountdown(1), intervalMs * 2));
+      setCountdown(5);
+      cdTimers.current.push(window.setTimeout(() => setCountdown(6), intervalMs));
+      cdTimers.current.push(window.setTimeout(() => setCountdown(7), intervalMs * 2));
+      cdTimers.current.push(window.setTimeout(() => setCountdown(8), intervalMs * 3));
       cdTimers.current.push(
         window.setTimeout(() => {
           setCountdown(null);
           countingRef.current = false;
           onDone();
-        }, intervalMs * 3),
+        }, intervalMs * 4),
       );
     },
     [clearCountdownTimers],
@@ -64,9 +67,11 @@ export function usePlayer() {
     setCurrentTime(lp.start);
     runCountdown(() => {
       v.play().catch(() => {});
-    });
+    }, beatMsRef.current);
   }, [runCountdown]);
-  restartRef.current = restartLoop;
+  useEffect(() => {
+    restartRef.current = restartLoop;
+  }, [restartLoop]);
 
   // rAF 循环：仅在播放时运行，平滑更新时间 + 到段尾触发「倒计时再循环」。
   useEffect(() => {
@@ -147,7 +152,7 @@ export function usePlayer() {
 
   const toggleMirror = useCallback(() => setMirrored((m) => !m), []);
 
-  /** 开启某段循环：设区间 → 回段首 → 321 倒计时 → 播放。 */
+  /** 开启某段循环：设区间 → 回段首 → 5678 倒计时 → 播放。 */
   const startLoop = useCallback(
     (range: LoopRange) => {
       loopRef.current = range;
@@ -163,6 +168,11 @@ export function usePlayer() {
     countingRef.current = false;
     setCountdown(null);
   }, [clearCountdownTimers]);
+
+  /** 设置循环 5678 每拍的真实时长（毫秒），由 BPM 与倍速推导。 */
+  const setCountInBeatMs = useCallback((ms: number) => {
+    if (Number.isFinite(ms) && ms > 0) beatMsRef.current = ms;
+  }, []);
 
   // 绑定到 <video> 的事件，保持 state 与原生状态同步。
   const videoProps = {
@@ -204,6 +214,7 @@ export function usePlayer() {
       toggleMirror,
       startLoop,
       stopLoop,
+      setCountInBeatMs,
     },
   };
 }

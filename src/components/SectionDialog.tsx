@@ -16,6 +16,47 @@ interface SectionDialogProps {
   onClose: () => void;
 }
 
+function Row({
+  label,
+  value,
+  set,
+  clamp,
+  setToNow,
+}: {
+  label: string;
+  value: number;
+  set: (v: number) => void;
+  clamp: (v: number) => number;
+  setToNow: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-12 shrink-0 text-xs text-neutral-400">{label}</span>
+      <button
+        onClick={() => set(clamp(value - 1))}
+        className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-neutral-300 hover:bg-white/10"
+      >
+        −
+      </button>
+      <span className="w-20 text-center text-sm tabular-nums text-white">第 {value + 1} 个八拍</span>
+      <button
+        onClick={() => set(clamp(value + 1))}
+        className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-neutral-300 hover:bg-white/10"
+      >
+        +
+      </button>
+      <button
+        onClick={setToNow}
+        title="设为当前播放到的八拍"
+        className="ml-auto flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1.5 text-xs text-neutral-200 hover:bg-white/10"
+      >
+        <Crosshair className="h-3.5 w-3.5" />
+        当前八拍
+      </button>
+    </div>
+  );
+}
+
 export function SectionDialog({
   section,
   isNew,
@@ -33,43 +74,6 @@ export function SectionDialog({
   const clampS = (v: number) => Math.max(0, Math.min(v, last));
   const len = Math.max(0, endSeg - startSeg + 1);
   const valid = startSeg >= 0 && endSeg <= last && startSeg <= endSeg;
-
-  const Row = ({
-    label,
-    value,
-    set,
-    setToNow,
-  }: {
-    label: string;
-    value: number;
-    set: (v: number) => void;
-    setToNow: () => void;
-  }) => (
-    <div className="flex items-center gap-2">
-      <span className="w-12 shrink-0 text-xs text-neutral-400">{label}</span>
-      <button
-        onClick={() => set(clampS(value - 1))}
-        className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-neutral-300 hover:bg-white/10"
-      >
-        −
-      </button>
-      <span className="w-20 text-center text-sm tabular-nums text-white">第 {value + 1} 个八拍</span>
-      <button
-        onClick={() => set(clampS(value + 1))}
-        className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-neutral-300 hover:bg-white/10"
-      >
-        +
-      </button>
-      <button
-        onClick={setToNow}
-        title="设为当前播放到的八拍"
-        className="ml-auto flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1.5 text-xs text-neutral-200 hover:bg-white/10"
-      >
-        <Crosshair className="h-3.5 w-3.5" />
-        当前八拍
-      </button>
-    </div>
-  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={onClose}>
@@ -97,8 +101,8 @@ export function SectionDialog({
         />
 
         <div className="space-y-2.5">
-          <Row label="起点" value={startSeg} set={setStartSeg} setToNow={() => setStartSeg(clampS(currentBeatIndex))} />
-          <Row label="终点" value={endSeg} set={setEndSeg} setToNow={() => setEndSeg(clampS(currentBeatIndex))} />
+          <Row label="起点" value={startSeg} set={setStartSeg} clamp={clampS} setToNow={() => setStartSeg(clampS(currentBeatIndex))} />
+          <Row label="终点" value={endSeg} set={setEndSeg} clamp={clampS} setToNow={() => setEndSeg(clampS(currentBeatIndex))} />
         </div>
 
         <p className="mt-3 text-xs text-neutral-500">
